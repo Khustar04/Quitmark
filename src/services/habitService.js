@@ -1,3 +1,4 @@
+import { withQueuedCheckins } from './checkinQueue';
 import supabase from '../lib/supabase';
 import {
   isAuthenticationError,
@@ -112,7 +113,8 @@ const getAuthenticatedUser = async () => {
  */
 const withClockSkewRetry = async (queryFn, retries = 2, authRetries = 1) => {
   try {
-    const { data, error } = await queryFn();
+    const { data, error, status } = await queryFn();
+    if (error && status === 0) throw Object.assign(new Error(error.message), {offline:true});
     if (error) {
       if (isClockSkewError(error)) {
         if (retries > 0) {
@@ -351,7 +353,7 @@ export const getAllUserCheckins = async ({ force = false } = {}) => {
   const now = Date.now();
 
   if (!force && cachedCheckins && now - cachedCheckinsTime < CACHE_TTL_MS) {
-    return cachedCheckins;
+    return withQueuedCheckins(user.id, cachedCheckins);
   }
 
   if (inFlightCheckinsPromise) {
@@ -370,7 +372,7 @@ export const getAllUserCheckins = async ({ force = false } = {}) => {
 
       cachedCheckins = data || [];
       cachedCheckinsTime = Date.now();
-      return cachedCheckins;
+      return withQueuedCheckins(user.id, cachedCheckins);
     } finally {
       inFlightCheckinsPromise = null;
     }
@@ -383,10 +385,11 @@ export const getAllUserCheckins = async ({ force = false } = {}) => {
  * Records or updates today's check-in for a habit.
  * The database independently verifies that this is the user's current local day.
  */
-export const upsertTodayCheckin = async (habitId, status) => {
+export const upsertTodayCheckin = async (habitId, status, expected) => {
   await syncUserTimezone();
   const user = await getAuthenticatedUser();
   const today = getLocalDateString();
+  if (expected && (expected.userId !== user.id || expected.day !== today)) throw Error('Check-in expired.');
 
   if (status !== 'completed' && status !== 'missed') {
     throw new Error('Invalid status. Status must be "completed" or "missed".');
@@ -416,19 +419,22 @@ export const upsertTodayCheckin = async (habitId, status) => {
 /**
  * Removes today's explicit status so the habit returns to the pending state.
  */
-export const deleteTodayCheckin = async (habitId) => {
+export const deleteTodayCheckin = async (habitId, expected) => {
   await syncUserTimezone();
   const user = await getAuthenticatedUser();
   const today = getLocalDateString();
+  if (expected && (expected.userId !== user.id || expected.day !== today)) throw Error('Check-in expired.');
 
-  await withClockSkewRetry(() =>
+  const deleted = await withClockSkewRetry(() =>
     supabase
       .from('habit_checkins')
       .delete()
       .eq('habit_id', habitId)
       .eq('user_id', user.id)
       .eq('check_in_date', today)
+      .select('id')
   );
+  if (!deleted) throw Error('Unable to verify check-in removal.');
 
   invalidateCheckinsCache();
   invalidateLeaderboardCache();
@@ -466,5 +472,13 @@ export const getHabitCheckins = async (habitId) => {
       .order('check_in_date', { ascending: false })
   );
 
-  return data || [];
+  return withQueuedCheckins(user.id, data || [], habitId);
 };
+
+export async function submitCheckin(entry) {
+  if (navigator.onLine === false) throw Object.assign(Error('Offline'), { offline:true });
+  if (entry.status === 'pending') return deleteTodayCheckin(entry.habitId, entry);
+  const saved = await upsertTodayCheckin(entry.habitId, entry.status, entry);
+  if (!saved) throw Error('Unable to verify check-in.');
+  return saved;
+}

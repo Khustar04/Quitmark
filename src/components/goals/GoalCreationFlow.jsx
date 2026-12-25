@@ -6,7 +6,7 @@ import GoalTimelineStep from './GoalTimelineStep';
 import GoalHabitSelectorStep from './GoalHabitSelectorStep';
 import GoalReviewStep from './GoalReviewStep';
 import GoalSuccessStep from './GoalSuccessStep';
-import { saveGoal } from '../../services/goalService';
+import { saveGoal, goalDates } from '../../services/goalService';
 
 export default function GoalCreationFlow({
   habits = [],
@@ -24,12 +24,7 @@ export default function GoalCreationFlow({
     icon: 'Target',
     category: 'Personal',
     duration_days: 60,
-    start_date: new Date().toISOString().split('T')[0],
-    target_date: (() => {
-      const d = new Date();
-      d.setDate(d.getDate() + 60);
-      return d.toISOString().split('T')[0];
-    })(),
+    ...goalDates(60),
     habit_ids: [],
     description: '',
   });
@@ -73,12 +68,7 @@ export default function GoalCreationFlow({
       icon: 'Target',
       category: 'Personal',
       duration_days: 60,
-      start_date: new Date().toISOString().split('T')[0],
-      target_date: (() => {
-        const d = new Date();
-        d.setDate(d.getDate() + 60);
-        return d.toISOString().split('T')[0];
-      })(),
+      ...goalDates(60),
       habit_ids: [],
       description: '',
     });

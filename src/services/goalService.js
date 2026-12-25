@@ -45,18 +45,14 @@ const runWithSessionRefresh = async (request) => {
         skewRetries--;
         await new Promise((resolve) => setTimeout(resolve, 800));
         if (skewRetries === 0) {
-          try {
-            await refreshSessionOrThrow();
-          } catch {
-            return { data: [], error: null };
-          }
+          await refreshSessionOrThrow();
         }
         continue;
       }
       if (forceSignOut) {
         await forceSignOut();
       }
-      return { data: [], error: null };
+      throw new Error("Session expired. Sign in again.");
     }
 
     if (isAuthenticationError(response.error) && authRetries > 0) {
@@ -71,7 +67,8 @@ const runWithSessionRefresh = async (request) => {
 
 const getStorageKey = (userId) => `${STORAGE_PREFIX}${userId}`;
 
-export const readCachedGoals = (userId) => {
+export const readCachedGoals = userId => userId ? mergePending(userId, readRows(userId)) : [];
+const readRows = (userId) => {
   if (!userId || typeof localStorage === 'undefined') return [];
   try {
     const parsed = JSON.parse(localStorage.getItem(getStorageKey(userId)) || '[]');
@@ -137,155 +134,160 @@ const normalizeGoal = (goal, userId, existingGoal) => {
   };
 };
 
-let isGoalsTableMissing = false;
-let inMemoryGoalsByUser = {};
-let inMemoryGoalsTimeByUser = {};
-let inFlightGoalsPromiseByUser = {};
-const GOALS_CACHE_TTL_MS = 20000;
-
-export const invalidateGoalsCache = (userId) => {
-  if (userId) {
-    delete inMemoryGoalsByUser[userId];
-    delete inMemoryGoalsTimeByUser[userId];
-    delete inFlightGoalsPromiseByUser[userId];
-  } else {
-    inMemoryGoalsByUser = {};
-    inMemoryGoalsTimeByUser = {};
-    inFlightGoalsPromiseByUser = {};
+const pendingKey = userId => 'quitmark_pending_goals_' + userId;
+export function pendingGoals(userId) {
+  try {
+    const entries = JSON.parse(localStorage.getItem(pendingKey(userId)) || '[]');
+    return entries.filter(entry => entry?.goal?.user_id === userId && entry.goal.id);
+  } catch {
+    return [];
   }
-};
-
-/** Loads remote goals when available, with a user-scoped offline cache fallback. */
-export async function getGoals(userId, { force = false } = {}) {
-  if (!userId) return [];
-  const now = Date.now();
-
-  if (!force && inMemoryGoalsByUser[userId] && now - (inMemoryGoalsTimeByUser[userId] || 0) < GOALS_CACHE_TTL_MS) {
-    return inMemoryGoalsByUser[userId];
-  }
-
-  if (inFlightGoalsPromiseByUser[userId]) {
-    return inFlightGoalsPromiseByUser[userId];
-  }
-
-  const cachedGoals = readCachedGoals(userId);
-  if (isGoalsTableMissing) {
-    inMemoryGoalsByUser[userId] = cachedGoals;
-    inMemoryGoalsTimeByUser[userId] = now;
-    return cachedGoals;
-  }
-
-  const supabase = await getSupabaseClient();
-  if (!supabase) {
-    inMemoryGoalsByUser[userId] = cachedGoals;
-    inMemoryGoalsTimeByUser[userId] = now;
-    return cachedGoals;
-  }
-
-  inFlightGoalsPromiseByUser[userId] = (async () => {
-    try {
-      const { data, error, status } = await runWithSessionRefresh(() =>
-        supabase
-          .from('goals')
-          .select('id, user_id, name, icon, category, duration_days, start_date, target_date, habit_ids, description, status, created_at, updated_at')
-          .eq('user_id', userId)
-          .order('created_at', { ascending: false })
-      );
-
-      if (error) {
-        if (status === 404 || error.code === 'PGRST204' || error.code === '42P01' || error.message?.includes('not found')) {
-          isGoalsTableMissing = true;
-          console.info(
-            '[Quitmark] The "goals" table is not yet created in your Supabase project. Using offline storage. (Run supabase/migrations/20260924000000_create_goals.sql in Supabase SQL Editor to enable cloud sync).'
-          );
-        } else {
-          console.warn('[Quitmark] Unable to load goals from Supabase; using offline cache:', error);
-        }
-        inMemoryGoalsByUser[userId] = cachedGoals;
-        inMemoryGoalsTimeByUser[userId] = Date.now();
-        return cachedGoals;
-      }
-
-      const remoteGoals = data || [];
-      // One-time migration of goals created before remote persistence was added.
-      if (remoteGoals.length === 0 && cachedGoals.length > 0) {
-        const { data: migrated, error: migrationError } = await supabase
-          .from('goals')
-          .upsert(cachedGoals.map((goal) => normalizeGoal(goal, userId, goal)), { onConflict: 'id' })
-          .select();
-        if (!migrationError) {
-          const finalGoals = migrated || cachedGoals;
-          writeCachedGoals(userId, finalGoals);
-          inMemoryGoalsByUser[userId] = finalGoals;
-          inMemoryGoalsTimeByUser[userId] = Date.now();
-          return finalGoals;
-        }
-        console.warn('[Quitmark] Unable to migrate cached goals:', migrationError);
-      }
-
-      writeCachedGoals(userId, remoteGoals);
-      inMemoryGoalsByUser[userId] = remoteGoals;
-      inMemoryGoalsTimeByUser[userId] = Date.now();
-      return remoteGoals;
-    } finally {
-      delete inFlightGoalsPromiseByUser[userId];
-    }
-  })();
-
-  return inFlightGoalsPromiseByUser[userId];
 }
 
-/** Creates or updates a goal remotely and maintains an offline cache. */
+function replacePending(userId, id, entry) {
+  const items = pendingGoals(userId);
+  const rest = items.filter(item => item.goal.id !== id);
+  if (!entry && items.length === rest.length) return;
+  localStorage.setItem(pendingKey(userId), JSON.stringify(entry ? [entry, ...rest] : rest));
+  invalidateGoalsCache(userId);
+}
+
+function mergePending(userId, rows) {
+  const pending = pendingGoals(userId).map(item => item.goal);
+  const ids = new Set(pending.map(row => row.id));
+  return [...pending, ...rows.filter(row => !ids.has(row.id))];
+}
+
+const isNetworkError = error => error?.status === 0 ||
+  /failed to fetch|fetch failed|networkerror|network request failed|load failed/i.test(error?.message);
+
+async function persist(client, entry) {
+  const {goal, base} = entry;
+  const response = await runWithSessionRefresh(() => {
+    const table = client.from('goals');
+    const query = base
+      ? table.update(goal).eq('user_id', goal.user_id).eq('id', goal.id).eq('updated_at', base)
+      : table.insert(goal);
+    return query.select().single();
+  });
+  if (response.error || !response.data?.id) {
+    throw Object.assign(new Error(response.error?.message || 'Goal could not be saved.'), {status: response.status});
+  }
+  return response.data;
+}
+
+const loading = new Map();
+export function invalidateGoalsCache(userId) {
+  if (userId) loading.delete(userId);
+  else loading.clear();
+}
+
+async function loadGoals(userId, request) {
+  const client = await getSupabaseClient();
+  if (!client) return readCachedGoals(userId);
+  const response = await runWithSessionRefresh(() =>
+    client.from('goals').select('*').eq('user_id', userId).order('created_at', {ascending:false})
+  );
+  if (response.error || !Array.isArray(response.data)) return readCachedGoals(userId);
+  if (loading.get(userId) !== request) return readCachedGoals(userId);
+  const rows = [...response.data];
+  for (const entry of pendingGoals(userId)) {
+    if (loading.get(userId) !== request) return readCachedGoals(userId);
+    const index = rows.findIndex(row => row.id === entry.goal.id);
+    const remote = rows[index];
+    // Never recreate an edit deleted elsewhere or overwrite another device's edit.
+    const alreadySaved = remote && Date.parse(remote.updated_at) === Date.parse(entry.goal.updated_at)
+      && Object.keys(entry.goal).every(key => ['created_at','updated_at'].includes(key)
+        || JSON.stringify(remote[key]) === JSON.stringify(entry.goal[key]));
+    if (!alreadySaved) {
+      if (entry.base ? remote?.updated_at !== entry.base : remote) continue;
+      try {
+        const saved = await persist(client, entry);
+        if (index < 0) rows.unshift(saved);
+        else rows[index] = saved;
+      } catch {
+        continue; // Keep the durable draft until the server acknowledges it.
+      }
+    }
+    if (loading.get(userId) !== request) return readCachedGoals(userId);
+    const remaining = pendingGoals(userId).filter(item => item.goal.updated_at !== entry.goal.updated_at || item.goal.id !== entry.goal.id);
+    localStorage.setItem(pendingKey(userId), JSON.stringify(remaining));
+  }
+  if (loading.get(userId) !== request) return readCachedGoals(userId);
+  writeCachedGoals(userId, rows);
+  return mergePending(userId, rows);
+}
+
+export function discardDraft(userId, id) {
+  replacePending(userId, id);
+  return readCachedGoals(userId);
+}
+
+export function getGoals(userId) {
+  if (!userId) return Promise.resolve([]);
+  if (loading.has(userId)) return loading.get(userId).promise;
+  const request = {};
+  loading.set(userId, request);
+  request.promise = loadGoals(userId, request).finally(() => {
+    if (loading.get(userId) === request) loading.delete(userId);
+  });
+  return request.promise;
+}
+
 export async function saveGoal(goal, userId) {
   if (!userId) throw new Error('User is required to save a goal.');
-  const cachedGoals = readCachedGoals(userId);
-  const existingGoal = cachedGoals.find((item) => item.id === goal?.id);
-  const savedGoal = normalizeGoal(goal, userId, existingGoal);
-
-  const supabase = await getSupabaseClient();
-  if (supabase && !isGoalsTableMissing) {
-    const { data, error, status } = await runWithSessionRefresh(() =>
-      supabase
-        .from('goals')
-        .upsert(savedGoal, { onConflict: 'id' })
-        .select()
-        .single()
-    );
-    if (!error && data) {
-      writeCachedGoals(userId, [data, ...cachedGoals.filter((item) => item.id !== data.id)]);
-      invalidateGoalsCache(userId);
-      return data;
-    }
-    if (status === 404 || error?.code === 'PGRST204' || error?.code === '42P01') {
-      isGoalsTableMissing = true;
-    }
-    console.warn('[Quitmark] Unable to save goal to Supabase; saved offline instead:', error);
+  const existing = readCachedGoals(userId).find(row => row.id === goal?.id);
+  const pending = pendingGoals(userId).find(item => item.goal.id === goal?.id);
+  const entry = {
+    goal: normalizeGoal(goal, userId, existing),
+    base: pending ? pending.base : goal.updated_at || existing?.updated_at || null,
+  };
+  const client = await getSupabaseClient();
+  if (!client) throw new Error('Goals service unavailable.');
+  let saved;
+  try {
+    saved = await persist(client, entry);
+  } catch (error) {
+    if (!isNetworkError(error)) throw error;
+    replacePending(userId, entry.goal.id, entry);
+    return entry.goal;
   }
-
-  writeCachedGoals(userId, [savedGoal, ...cachedGoals.filter((item) => item.id !== savedGoal.id)]);
+  if (pending) replacePending(userId, saved.id);
   invalidateGoalsCache(userId);
-  return savedGoal;
+  writeCachedGoals(userId, [saved, ...readRows(userId).filter(row => row.id !== saved.id)]);
+  return saved;
 }
 
-/** Deletes a goal remotely when possible and always clears its offline cache entry. */
 export async function deleteGoal(goalId, userId) {
   if (!userId || !goalId) return false;
-  const supabase = await getSupabaseClient();
-  if (supabase && !isGoalsTableMissing) {
-    const { error, status } = await runWithSessionRefresh(() =>
-      supabase.from('goals').delete().eq('id', goalId).eq('user_id', userId)
+  const client = await getSupabaseClient();
+  if (!client) return false;
+  const pending = pendingGoals(userId).find(item => item.goal.id === goalId);
+  if (pending && !pending.base) {
+    // A local draft may have reached the server despite a lost response.
+    const check = await runWithSessionRefresh(() =>
+      client.from('goals').select('id').eq('user_id', userId).eq('id', goalId).order('id')
     );
-    if (status === 404 || error?.code === 'PGRST204' || error?.code === '42P01') {
-      isGoalsTableMissing = true;
-    }
-    if (error) {
-      console.warn('[Quitmark] Unable to delete goal from Supabase:', error);
-      return false;
+    if (check.error || !Array.isArray(check.data)) return false;
+    if (!check.data.length) {
+      replacePending(userId, goalId);
+      return true;
     }
   }
-  writeCachedGoals(userId, readCachedGoals(userId).filter((goal) => goal.id !== goalId));
+  const {data,error} = await runWithSessionRefresh(() =>
+    client.from('goals').delete().eq('id', goalId).eq('user_id', userId).select('id')
+  );
+  if (error || data?.[0]?.id !== goalId) return false;
   invalidateGoalsCache(userId);
+  replacePending(userId, goalId);
+  writeCachedGoals(userId, readRows(userId).filter(row => row.id !== goalId));
   return true;
+}
+
+export function goalDates(days, start = new Date()) {
+  const target = new Date(start);
+  target.setDate(target.getDate() + days);
+  return {start_date:getLocalDateString(start), target_date:getLocalDateString(target)};
 }
 
 export function calculateGoalStats(goal, habits = [], checkinsByHabit = {}, todayDateStr) {
@@ -294,9 +296,10 @@ export function calculateGoalStats(goal, habits = [], checkinsByHabit = {}, toda
   const today = todayDateStr || getLocalDateString();
   const startDate = goal.start_date || today;
   const totalDays = Number(goal.duration_days) || 30;
+  const endExclusive = Date.parse(startDate) + totalDays * 86400000;
   const start = parseLocalDate(startDate);
   const current = parseLocalDate(today);
-  const diffDays = start && current ? Math.max(0, Math.floor((current - start) / 86400000)) : 0;
+  const diffDays = start && current ? Math.max(0, (Date.parse(today) - Date.parse(startDate)) / 86400000) : 0;
   const daysElapsed = Math.min(totalDays, diffDays);
   const linkedHabitIds = new Set(goal.habit_ids || []);
   const linkedHabits = habits.filter((habit) => linkedHabitIds.has(habit.id));
@@ -306,7 +309,8 @@ export function calculateGoalStats(goal, habits = [], checkinsByHabit = {}, toda
 
   for (const habit of linkedHabits) {
     for (const record of checkinsByHabit[habit.id] || []) {
-      if (record.check_in_date >= startDate && record.check_in_date <= (goal.target_date || today)) {
+      if (record.check_in_date >= startDate && record.check_in_date <= today &&
+          Date.parse(record.check_in_date) < endExclusive) {
         if (record.status === 'completed') {
           completionDates.add(record.check_in_date);
           totalHabitCompletions += 1;

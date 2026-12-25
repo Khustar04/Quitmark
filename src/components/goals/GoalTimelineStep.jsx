@@ -1,3 +1,4 @@
+import { goalDates } from '../../services/goalService';
 import { useState, useMemo } from 'react';
 import { ArrowLeft, ArrowRight, Calendar, Clock } from 'lucide-react';
 
@@ -30,33 +31,18 @@ export default function GoalTimelineStep({
     return {
       startDateFormatted: start.toLocaleDateString('en-US', formatOpts),
       targetDateFormatted: target.toLocaleDateString('en-US', formatOpts),
-      targetDateIso: target.toISOString().split('T')[0],
-      startDateIso: start.toISOString().split('T')[0],
+      targetDateIso: goalDates(durationDays, start).target_date,
     };
   }, [durationDays]);
 
   const handlePresetSelect = (days) => {
     setIsCustom(false);
-    const target = new Date();
-    target.setDate(target.getDate() + days);
-
-    onChange({
-      duration_days: days,
-      target_date: target.toISOString().split('T')[0],
-      start_date: new Date().toISOString().split('T')[0],
-    });
+    onChange({ duration_days: days, ...goalDates(days) });
   };
 
   const handleCustomChange = (e) => {
     const val = Math.max(1, Math.min(365, parseInt(e.target.value, 10) || 1));
-    const target = new Date();
-    target.setDate(target.getDate() + val);
-
-    onChange({
-      duration_days: val,
-      target_date: target.toISOString().split('T')[0],
-      start_date: new Date().toISOString().split('T')[0],
-    });
+    onChange({ duration_days: val, ...goalDates(val) });
   };
 
   const handleNext = (e) => {

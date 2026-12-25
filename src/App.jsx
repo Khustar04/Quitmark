@@ -1,3 +1,4 @@
+import { useCheckinSync } from './hooks/useCheckinSync';
 import { useEffect, useRef, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { useDispatch } from 'react-redux';
@@ -49,6 +50,7 @@ const HabitsPage = lazy(() => import('./pages/HabitsPage'));
 const ConfirmEmailPage = lazy(() => import('./pages/ConfirmEmailPage'));
 
 export default function App() {
+  const pendingCount = useCheckinSync();
   const dispatch = useDispatch();
   const activeUserIdRef = useRef(null);
 
@@ -267,6 +269,11 @@ export default function App() {
   return (
     <BrowserRouter>
       <ClockSkewBanner />
+      {pendingCount > 0 && (
+        <div role="status" className="bg-amber-100 px-3 py-2 text-center text-sm text-amber-950">
+          Unsynced check-ins ({pendingCount}). Reconnect before midnight to save them.
+        </div>
+      )}
       <Suspense fallback={<LoadingScreen />}>
         <Routes>
           {/* 1. Standalone Email Confirmation Routes (No Sidebar, No Navbar, No Footer) */}

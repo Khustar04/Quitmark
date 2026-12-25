@@ -1,7 +1,8 @@
 import { useRef, useCallback } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { getLocalDateString } from '../utils/streaks/dateUtils';
-import { deleteTodayCheckin, upsertTodayCheckin } from '../services/habitService';
+import { queueCheckin, sendCheckin } from '../services/checkinQueue';
+import { submitCheckin } from '../services/habitService';
 import {
   setHabitCheckinOptimistic,
   removeHabitCheckinOptimistic,
@@ -28,6 +29,8 @@ export function useCheckin() {
     const today = getLocalDateString();
     const previousCheckins = checkinsByHabit[habitId] ? [...checkinsByHabit[habitId]] : [];
 
+    const entry = {userId, habitId, status, day:today,
+      original:previousCheckins.find(item => item.check_in_date === today)};
     // 2. Optimistic Redux update
     if (status === 'pending') {
       dispatch(removeHabitCheckinOptimistic({ habitId, checkInDate: today }));
@@ -47,9 +50,7 @@ export function useCheckin() {
 
     try {
       // 3. Commit to Supabase
-      const saved = status === 'pending'
-        ? await deleteTodayCheckin(habitId)
-        : await upsertTodayCheckin(habitId, status);
+      const saved = await sendCheckin(entry, submitCheckin);
       if (!isActiveUser(userId)) return;
       // Synchronize exact server payload
       if (status !== 'pending') {
@@ -63,6 +64,14 @@ export function useCheckin() {
       }
     } catch (err) {
       if (!isActiveUser(userId)) return;
+      if (err.offline || /failed to fetch|networkerror|load failed/i.test(err.message)) {
+        try {
+          queueCheckin(entry);
+          return;
+        } catch {
+          // Storage is unavailable. Roll back instead of losing an acknowledged edit.
+        }
+      }
       // 4. Rollback on failure
       dispatch(revertHabitCheckin({ habitId, previousCheckins }));
       dispatch(setError(err.message || 'Failed to record check-in.'));
