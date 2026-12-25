@@ -28,49 +28,25 @@ Offline check-ins are queued on the device. **Reconnect before local midnight** 
 
 ## Screenshots
 
-To add a screenshot, save the PNG in [`screenshots/`](./screenshots/) using the filename below. In this README, remove the `<!--` and `-->` around its image line, then commit both files. Use sample data and hide personal details.
+These screenshots use sample data. Select any image to view it at full size.
 
-### Getting started
-
-**Landing Page** ? `landing-page.png` ? The introduction and entry points for new and returning users.
-
-<!-- ![Landing Page](./screenshots/landing-page.png) -->
-
-**Login** ? `login.png` ? Email and Google sign-in options.
-
-<!-- ![Login](./screenshots/login.png) -->
-
-**Registration** ? `register.png` ? The new account form.
-
-<!-- ![Registration](./screenshots/register.png) -->
+[![Quitmark landing page](./screenshots/landing-page.png)](./screenshots/landing-page.png)
 
 ### Daily tracking
 
-**Dashboard** ? `dashboard.png` ? Today's habits and check-in status.
+| Dashboard | Habit management |
+| --- | --- |
+| [![Dashboard with three of six daily habits completed](./screenshots/dashboard.png)](./screenshots/dashboard.png) | [![Habit cards with streaks and daily check-in controls](./screenshots/habit-management.png)](./screenshots/habit-management.png) |
+| **Habit progress** | **Notifications** |
+| [![Morning walk history and contribution heatmap](./screenshots/progress.png)](./screenshots/progress.png) | [![Reminder and streak notifications](./screenshots/notifications.png)](./screenshots/notifications.png) |
 
-<!-- ![Dashboard](./screenshots/dashboard.png) -->
+### Account and settings
 
-**Habit Management** ? `habit-management.png` ? The habit list and controls for adding or editing a habit.
-
-<!-- ![Habit Management](./screenshots/habit-management.png) -->
-
-**Habit Progress** ? `progress.png` ? A habit's history, heatmap, and streaks.
-
-<!-- ![Progress](./screenshots/progress.png) -->
-
-### Notifications and account settings
-
-**Notifications** ? `notifications.png` ? Reminders and streak alerts.
-
-<!-- ![Notifications](./screenshots/notifications.png) -->
-
-**Settings** ? `settings.png` ? Account, appearance, and notification preferences.
-
-<!-- ![Settings](./screenshots/settings.png) -->
-
-**Password Reset** ? `password-reset.png` ? The password recovery screen.
-
-<!-- ![Password Reset](./screenshots/password-reset.png) -->
+| Login | Registration |
+| --- | --- |
+| [![Sign in with email or Google](./screenshots/login.png)](./screenshots/login.png) | [![Create a Quitmark account](./screenshots/register.png)](./screenshots/register.png) |
+| **Settings** | **Password reset** |
+| [![Account, theme and notification preferences](./screenshots/settings.png)](./screenshots/settings.png) | [![Choose a new password](./screenshots/password-reset.png)](./screenshots/password-reset.png) |
 
 ## Tech stack
 
