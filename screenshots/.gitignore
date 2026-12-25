@@ -1,10 +1,12 @@
-# Allow only the nine README screenshots through the project PNG ignore rule.
+# Allow only the README screenshots through the project PNG ignore rule.
 !/landing-page.png
 !/login.png
 !/register.png
 !/dashboard.png
 !/habit-management.png
 !/progress.png
+!/goals.png
+!/leaderboard.png
 !/notifications.png
 !/settings.png
 !/password-reset.png

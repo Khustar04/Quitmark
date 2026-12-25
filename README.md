@@ -39,6 +39,8 @@ These screenshots use sample data. Select any image to view it at full size.
 | [![Dashboard with three of six daily habits completed](./screenshots/dashboard.png)](./screenshots/dashboard.png) | [![Habit cards with streaks and daily check-in controls](./screenshots/habit-management.png)](./screenshots/habit-management.png) |
 | **Habit progress** | **Notifications** |
 | [![Morning walk history and contribution heatmap](./screenshots/progress.png)](./screenshots/progress.png) | [![Reminder and streak notifications](./screenshots/notifications.png)](./screenshots/notifications.png) |
+| **Goals** | **Leaderboard** |
+| [![Goals with progress and linked habits](./screenshots/goals.png)](./screenshots/goals.png) | [![Leaderboard ranked by current streak](./screenshots/leaderboard.png)](./screenshots/leaderboard.png) |
 
 ### Account and settings
 
