@@ -11,8 +11,8 @@ React, Redux Toolkit, Tailwind CSS, Vite, Supabase (Auth and PostgreSQL), Workbo
 Install Git and Node.js 22.14+ and create a Supabase project.
 
 ```sh
-git clone https://github.com/Khustar04/Quitmark---AI-based-Habit-tracker.git
-cd Quitmark---AI-based-Habit-tracker
+git clone https://github.com/Khustar04/Quitmark.git
+cd Quitmark
 npm ci
 ```
 
