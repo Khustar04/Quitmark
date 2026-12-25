@@ -28,11 +28,15 @@ Offline check-ins are queued on the device. **Reconnect before local midnight** 
 
 ## Screenshots
 
+[Desktop](#desktop-screenshots) | [Mobile](#mobile-screenshots)
+
 These screenshots use sample data. Select any image to view it at full size.
+
+### Desktop screenshots
 
 [![Quitmark landing page](./screenshots/landing-page.png)](./screenshots/landing-page.png)
 
-### Daily tracking
+#### Daily tracking
 
 | Dashboard | Habit management |
 | --- | --- |
@@ -42,13 +46,25 @@ These screenshots use sample data. Select any image to view it at full size.
 | **Goals** | **Leaderboard** |
 | [![Goals with progress and linked habits](./screenshots/goals.png)](./screenshots/goals.png) | [![Leaderboard ranked by current streak](./screenshots/leaderboard.png)](./screenshots/leaderboard.png) |
 
-### Account and settings
+#### Account and settings
 
 | Login | Registration |
 | --- | --- |
 | [![Sign in with email or Google](./screenshots/login.png)](./screenshots/login.png) | [![Create a Quitmark account](./screenshots/register.png)](./screenshots/register.png) |
 | **Settings** | **Password reset** |
 | [![Account, theme and notification preferences](./screenshots/settings.png)](./screenshots/settings.png) | [![Choose a new password](./screenshots/password-reset.png)](./screenshots/password-reset.png) |
+
+### Mobile screenshots
+
+| Welcome | Login | Registration |
+| :---: | :---: | :---: |
+| [![Quitmark mobile welcome screen](./screenshots/mobile/landing-page.png)](./screenshots/mobile/landing-page.png) | [![Email and Google login on mobile](./screenshots/mobile/login.png)](./screenshots/mobile/login.png) | [![Create an account on mobile](./screenshots/mobile/register.png)](./screenshots/mobile/register.png) |
+
+| Dashboard | Habits | Progress | Goals |
+| :---: | :---: | :---: | :---: |
+| [![Daily check-ins and streaks on mobile](./screenshots/mobile/dashboard.png)](./screenshots/mobile/dashboard.png) | [![Habit management and reminders on mobile](./screenshots/mobile/habit-management.png)](./screenshots/mobile/habit-management.png) | [![Morning walk history and streaks on mobile](./screenshots/mobile/progress.png)](./screenshots/mobile/progress.png) | [![Goals and completion progress on mobile](./screenshots/mobile/goals.png)](./screenshots/mobile/goals.png) |
+| **Leaderboard** | **Notifications** | **Settings** | **Password reset** |
+| [![Rankings by current streak on mobile](./screenshots/mobile/leaderboard.png)](./screenshots/mobile/leaderboard.png) | [![Reminders and streak alerts on mobile](./screenshots/mobile/notifications.png)](./screenshots/mobile/notifications.png) | [![Account and notification settings on mobile](./screenshots/mobile/settings.png)](./screenshots/mobile/settings.png) | [![Set a new password on mobile](./screenshots/mobile/password-reset.png)](./screenshots/mobile/password-reset.png) |
 
 ## Tech stack
 
