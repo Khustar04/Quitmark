@@ -1,5 +1,15 @@
 # Quitmark
 
+**[Live Demo](https://quitmark.vercel.app/)**
+
+![React](https://img.shields.io/badge/React-20232A?style=flat-square&logo=react&logoColor=61DAFB)
+![Redux Toolkit](https://img.shields.io/badge/Redux_Toolkit-764ABC?style=flat-square&logo=redux&logoColor=white)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-0F172A?style=flat-square&logo=tailwindcss&logoColor=38BDF8)
+![Vite](https://img.shields.io/badge/Vite-646CFF?style=flat-square&logo=vite&logoColor=white)
+![Supabase](https://img.shields.io/badge/Supabase-164E3D?style=flat-square&logo=supabase&logoColor=3ECF8E)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white)
+![Capacitor](https://img.shields.io/badge/Capacitor-1169A5?style=flat-square&logo=capacitor&logoColor=white)
+
 Quitmark is a habit tracker for anyone trying to build a daily routine or break an unwanted habit. When you're working on several habits at once, it's easy to forget what you planned for today or lose track of how often you followed through.
 
 Quitmark brings your daily habits together on one dashboard. Set reminders, mark each habit as completed or missed, and use your streaks and calendar history to spot patterns over time.
