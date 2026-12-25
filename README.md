@@ -28,11 +28,10 @@ Offline check-ins are queued on the device. **Reconnect before local midnight** 
 
 ## Screenshots
 
-[Desktop](#desktop-screenshots) | [Mobile](#mobile-screenshots)
+Expand a gallery and select any screenshot to view it at full size. All examples use sample data.
 
-These screenshots use sample data. Select any image to view it at full size.
-
-### Desktop screenshots
+<details>
+<summary><strong>Desktop screenshots</strong> (11)</summary>
 
 [![Quitmark landing page](./screenshots/landing-page.png)](./screenshots/landing-page.png)
 
@@ -54,7 +53,10 @@ These screenshots use sample data. Select any image to view it at full size.
 | **Settings** | **Password reset** |
 | [![Account, theme and notification preferences](./screenshots/settings.png)](./screenshots/settings.png) | [![Choose a new password](./screenshots/password-reset.png)](./screenshots/password-reset.png) |
 
-### Mobile screenshots
+</details>
+
+<details>
+<summary><strong>Mobile screenshots</strong> (11)</summary>
 
 | Welcome | Login | Registration |
 | :---: | :---: | :---: |
@@ -65,6 +67,8 @@ These screenshots use sample data. Select any image to view it at full size.
 | [![Daily check-ins and streaks on mobile](./screenshots/mobile/dashboard.png)](./screenshots/mobile/dashboard.png) | [![Habit management and reminders on mobile](./screenshots/mobile/habit-management.png)](./screenshots/mobile/habit-management.png) | [![Morning walk history and streaks on mobile](./screenshots/mobile/progress.png)](./screenshots/mobile/progress.png) | [![Goals and completion progress on mobile](./screenshots/mobile/goals.png)](./screenshots/mobile/goals.png) |
 | **Leaderboard** | **Notifications** | **Settings** | **Password reset** |
 | [![Rankings by current streak on mobile](./screenshots/mobile/leaderboard.png)](./screenshots/mobile/leaderboard.png) | [![Reminders and streak alerts on mobile](./screenshots/mobile/notifications.png)](./screenshots/mobile/notifications.png) | [![Account and notification settings on mobile](./screenshots/mobile/settings.png)](./screenshots/mobile/settings.png) | [![Set a new password on mobile](./screenshots/mobile/password-reset.png)](./screenshots/mobile/password-reset.png) |
+
+</details>
 
 ## Tech stack
 
