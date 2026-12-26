@@ -1,10 +1,9 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { Menu, X, LogOut, LayoutDashboard, Trophy } from 'lucide-react';
 import ThemeToggle from './ThemeToggle';
-import NotificationBellPopover from './NotificationBellPopover';
-import { signOut } from '../../services/authService';
+const NotificationBellPopover = lazy(() => import('./NotificationBellPopover'));
 import { clearAuth } from '../../store/slices/authSlice';
 import { resetHabitsState } from '../../store/slices/habitsSlice';
 import { setActiveUserId } from '../../utils/auth/sessionGuard';
@@ -61,7 +60,7 @@ export default function Navbar() {
 
   const handleLogout = async () => {
     try {
-      await signOut();
+      await import('../../services/authService').then(({ signOut }) => signOut());
       setActiveUserId(null);
       setNotificationUser(null);
       clearNotifiedStreakHabitIds();
@@ -163,11 +162,11 @@ export default function Navbar() {
 
               <div className="h-4 w-px bg-zinc-200 dark:bg-zinc-800 my-auto" />
 
-              <NotificationBellPopover
+              <Suspense fallback={null}><NotificationBellPopover
                 isOpen={notificationOpen}
                 onToggle={handleToggleNotification}
                 onClose={handleCloseNotification}
-              />
+              /></Suspense>
               <ThemeToggle />
 
               {/* Profile Avatar Button -> Navigates to /settings */}
@@ -229,11 +228,11 @@ export default function Navbar() {
         {/* Mobile Actions & Menu Toggle */}
         <div className="flex md:hidden items-center gap-2">
           {user && (
-            <NotificationBellPopover
+            <Suspense fallback={null}><NotificationBellPopover
               isOpen={notificationOpen}
               onToggle={handleToggleNotification}
               onClose={handleCloseNotification}
-            />
+            /></Suspense>
           )}
           <ThemeToggle />
           {user && (

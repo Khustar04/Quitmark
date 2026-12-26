@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react';
-import gsap from 'gsap';
 import AuthLayout from '../components/auth/AuthLayout';
 import LoginForm from '../components/auth/LoginForm';
 
@@ -13,17 +12,12 @@ export default function LoginPage() {
 
     if (prefersReducedMotion) return;
 
-    const ctx = gsap.context(() => {
-      gsap.from('.auth-card', {
-        opacity: 0,
-        y: 20,
-        scale: 0.98,
-        duration: 0.5,
-        ease: 'power2.out',
-      });
-    }, containerRef);
-
-    return () => ctx.revert();
+    const card = containerRef.current?.querySelector('.auth-card');
+    if (!card) return;
+    card.animate(
+      [{ opacity: 0, transform: 'translateY(20px) scale(0.98)' }, { opacity: 1, transform: 'translateY(0) scale(1)' }],
+      { duration: 350, easing: 'ease-out' }
+    );
   }, []);
 
   return (

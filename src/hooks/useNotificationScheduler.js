@@ -1,7 +1,5 @@
 import { useEffect } from 'react';
 import { useSelector } from 'react-redux';
-import { isPushSupported, subscribeToPush } from '../utils/notifications/pushSubscription';
-import { isNativeApp, ensureNotificationChannel } from '../utils/notifications/nativeReminderService';
 
 /**
  * Notification Coordinator Hook.
@@ -18,9 +16,13 @@ export function useNotificationScheduler() {
   useEffect(() => {
     if (!userId) return;
 
-    if (isNativeApp()) {
-      ensureNotificationChannel();
-    } else if (isPushSupported() && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    void import('../utils/notifications/nativeReminderService').then(async ({ isNativeApp, ensureNotificationChannel }) => {
+      if (isNativeApp()) {
+        ensureNotificationChannel();
+        return;
+      }
+      const { isPushSupported, subscribeToPush } = await import('../utils/notifications/pushSubscription');
+      if (!isPushSupported() || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
       // Ensure Web Push subscription exists in Supabase only if active service worker exists
       navigator.serviceWorker?.getRegistration().then((reg) => {
         if (reg?.active) {
@@ -29,6 +31,6 @@ export function useNotificationScheduler() {
           });
         }
       }).catch(() => {});
-    }
+    }).catch(error => console.warn('[Quitmark] Notification startup deferred:', error));
   }, [userId]);
 }

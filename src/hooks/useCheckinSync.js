@@ -1,9 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { flushCheckins, queuedCheckins } from '../services/checkinQueue';
-import { submitCheckin } from '../services/habitService';
 import { setError, setHabitCheckinOptimistic, removeHabitCheckinOptimistic } from '../store/slices/habitsSlice';
-import { isNativeApp, cancelTodayNativeHabitReminder } from '../utils/notifications/nativeReminderService';
 import { useLocalDate } from './useLocalDate';
 
 function subscribe(notify) {
@@ -24,15 +22,15 @@ export function useCheckinSync() {
     if (!userId) return;
     const sync = () => {
       if (!queuedCheckins(userId).length) return;
-      void flushCheckins(userId, submitCheckin, ({habitId, day, status}, saved, expired) => {
+      void import('../services/habitService').then(({ submitCheckin }) => flushCheckins(userId, submitCheckin, ({habitId, day, status}, saved, expired) => {
         if (saved && saved !== true) {
           dispatch(setHabitCheckinOptimistic({habitId, checkin:saved}));
         } else {
           dispatch(removeHabitCheckinOptimistic({habitId, checkInDate:day}));
         }
         if (expired) dispatch(setError('An offline check-in expired before it could sync.'));
-        else if (status === 'completed' && isNativeApp()) void cancelTodayNativeHabitReminder(habitId);
-      }).catch(() => dispatch(setError('Unable to sync offline check-ins.')));
+        else if (status === 'completed') void import('../utils/notifications/nativeReminderService').then(({ isNativeApp, cancelTodayNativeHabitReminder }) => isNativeApp() && cancelTodayNativeHabitReminder(habitId));
+      })).catch(() => dispatch(setError('Unable to sync offline check-ins.')));
     };
     sync();
     window.addEventListener('online', sync);

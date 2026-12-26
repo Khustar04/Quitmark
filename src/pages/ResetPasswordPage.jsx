@@ -1,6 +1,5 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import gsap from 'gsap';
 import { AlertCircle } from 'lucide-react';
 import { passwordRecovery } from '../lib/supabase';
 import AuthLayout from '../components/auth/AuthLayout';
@@ -14,27 +13,6 @@ export default function ResetPasswordPage() {
   const [success, setSuccess] = useState(false);
   const [linkError, setLinkError] = useState(null);
   const visibleError = linkError || error;
-  const containerRef = useRef(null);
-
-  useEffect(() => {
-    const prefersReducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-    if (prefersReducedMotion) return;
-
-    const ctx = gsap.context(() => {
-      gsap.from('.auth-card', {
-        opacity: 0,
-        y: 20,
-        scale: 0.98,
-        duration: 0.5,
-        ease: 'power2.out',
-      });
-    }, containerRef);
-
-    return () => ctx.revert();
-  }, []);
 
   useEffect(() => {
     let active = true;
@@ -86,7 +64,7 @@ export default function ResetPasswordPage() {
   }
 
   return (
-    <div ref={containerRef} className="w-full">
+    <div className="w-full">
       <AuthLayout
         heading="Create New Password"
         supportingText={linkError ? '' : recoveryReady ? 'Please enter your new password below.' : 'Verifying your reset link...'}

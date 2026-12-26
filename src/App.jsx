@@ -2,23 +2,14 @@ import { useCheckinSync } from './hooks/useCheckinSync';
 import { useEffect, useRef, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { useDispatch } from 'react-redux';
-import { onAuthStateChange } from './services/authService';
 import { setAuth, clearAuth } from './store/slices/authSlice';
 import { resetHabitsState } from './store/slices/habitsSlice';
-import { syncUserTimezone } from './services/authService';
 import { setActiveUserId } from './utils/auth/sessionGuard';
 import { setNotificationUser } from './utils/notifications/inAppNotificationStore';
 import { clearNotifiedStreakHabitIds } from './utils/notifications/streakNotifier';
-import { unsubscribeFromPush } from './utils/notifications/pushSubscription';
 import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
-import supabase from './lib/supabase';
-import { clearCachedUser } from './services/habitService';
-import { clearCachedReminderUser } from './services/reminderService';
-import { invalidateGoalsCache } from './services/goalService';
-import { invalidateLeaderboardCache } from './services/leaderboardService';
-import { clearCachedTimezone } from './services/authService';
 
 import ProtectedRoute from './routes/ProtectedRoute';
 import PublicAuthRoute from './routes/PublicAuthRoute';
@@ -55,18 +46,28 @@ export default function App() {
   const activeUserIdRef = useRef(null);
 
   useEffect(() => {
-    const clearUserState = () => {
+    const clearUserState = (clearCaches = false) => {
       activeUserIdRef.current = null;
       setActiveUserId(null);
       setNotificationUser(null);
       clearNotifiedStreakHabitIds();
-      clearCachedUser();
-      clearCachedReminderUser();
-      invalidateGoalsCache();
-      invalidateLeaderboardCache();
-      clearCachedTimezone();
       dispatch(clearAuth());
       dispatch(resetHabitsState());
+      if (clearCaches) {
+        void Promise.all([
+          import('./services/habitService'),
+          import('./services/reminderService'),
+          import('./services/goalService'),
+          import('./services/leaderboardService'),
+          import('./services/authService'),
+        ]).then(([habits, reminders, goals, leaderboard, auth]) => {
+          habits.clearCachedUser();
+          reminders.clearCachedReminderUser();
+          goals.invalidateGoalsCache();
+          leaderboard.invalidateLeaderboardCache();
+          auth.clearCachedTimezone();
+        });
+      }
     };
 
     const isConfirmationUrl = () => {
@@ -112,15 +113,23 @@ export default function App() {
     let disposed = false;
     let receivedChange = false;
     let timezoneTimer;
-    if (!supabase) clearUserState();
-    const { data: { subscription } } = onAuthStateChange((event, session) => {
+    let subscription;
+    let supabase;
+    const hasStoredSession = typeof window !== 'undefined' && Object.keys(window.localStorage).some(key => key.startsWith('sb-') && key.endsWith('-auth-token'));
+    const authStartupTimer = setTimeout(() => {
+    void import('./services/authService').then(async ({ onAuthStateChange }) => {
+      if (disposed) return;
+      supabase = (await import('./lib/supabase')).default;
+      const result = onAuthStateChange((event, session) => {
       if (disposed || (event === 'INITIAL_SESSION' && receivedChange)) return;
       if (event !== 'INITIAL_SESSION') receivedChange = true;
       if (event === 'SIGNED_OUT' || isConfirmationUrl() ||
           (event === 'INITIAL_SESSION' && !session)) {
         clearTimeout(timezoneTimer);
-        clearUserState();
-        if (event === 'SIGNED_OUT') void unsubscribeFromPush().catch(() => {});
+        clearUserState(event === 'SIGNED_OUT');
+        if (event === 'SIGNED_OUT') {
+          void import('./utils/notifications/pushSubscription').then(({ unsubscribeFromPush }) => unsubscribeFromPush()).catch(() => {});
+        }
         return;
       }
 
@@ -135,8 +144,15 @@ export default function App() {
       dispatch(setAuth({ user, session }));
       // Run outside the auth callback so the SDK can release its lock.
       clearTimeout(timezoneTimer);
-      timezoneTimer = setTimeout(() => void syncUserTimezone(), 0);
+      timezoneTimer = setTimeout(() => {
+        void import('./services/authService').then(({ syncUserTimezone }) => syncUserTimezone());
+      }, 0);
     });
+      subscription = result.data.subscription;
+    }).catch(() => {
+      if (!disposed) clearUserState();
+    });
+    }, hasStoredSession ? 0 : 2500);
 
     // 4. Handle Capacitor native deep link redirect (e.g. from Google OAuth callback)
     let appUrlListener = null;
@@ -205,6 +221,7 @@ export default function App() {
 
     return () => {
       disposed = true;
+      clearTimeout(authStartupTimer);
       clearTimeout(timezoneTimer);
       subscription?.unsubscribe();
       if (appUrlListener) {

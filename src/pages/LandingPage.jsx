@@ -35,7 +35,7 @@ export default function LandingPage() {
 
     // GSAP is presentation-only. Load it after the landing page is visible so
     // a cold WebView launch is not held up by animation code.
-    void import('gsap').then(({ default: gsap }) => {
+    const animationTimer = setTimeout(() => void import('gsap').then(({ default: gsap }) => {
       if (!active) return;
 
       // Scoped animations with proper cleanup and clearProps to prevent frozen opacity.
@@ -88,10 +88,11 @@ export default function LandingPage() {
         { opacity: 1, y: 0, duration: 0.6, delay: 0.8, ease: 'power2.out', clearProps: 'all' }
       );
       }, containerRef);
-    });
+    }), 1200);
 
     return () => {
       active = false;
+      clearTimeout(animationTimer);
       ctx?.revert();
     };
   }, [isMobile]);

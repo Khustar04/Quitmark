@@ -1,6 +1,5 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import gsap from 'gsap';
 import { AlertCircle, CheckCircle2, ArrowLeft } from 'lucide-react';
 import { sendPasswordResetEmail } from '../services/authService';
 import AuthLayout from '../components/auth/AuthLayout';
@@ -10,27 +9,6 @@ export default function ForgotPasswordPage() {
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState(null);
-  const containerRef = useRef(null);
-
-  useEffect(() => {
-    const prefersReducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-    if (prefersReducedMotion) return;
-
-    const ctx = gsap.context(() => {
-      gsap.from('.auth-card', {
-        opacity: 0,
-        y: 20,
-        scale: 0.98,
-        duration: 0.5,
-        ease: 'power2.out',
-      });
-    }, containerRef);
-
-    return () => ctx.revert();
-  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -57,7 +35,7 @@ export default function ForgotPasswordPage() {
   };
 
   return (
-    <div ref={containerRef} className="w-full">
+    <div className="w-full">
       <AuthLayout
         heading="Reset password"
         supportingText="Enter your email and we'll send you a link to reset your password."
