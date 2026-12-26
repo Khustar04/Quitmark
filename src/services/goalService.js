@@ -1,5 +1,6 @@
 import { requestWithRetry } from '../utils/auth/requestRetry.js';
 import { getLocalDateString } from '../utils/streaks/dateUtils';
+import calculateCurrentStreak from '../utils/streaks/calculateCurrentStreak';
 
 const STORAGE_PREFIX = 'quitmark_goals_';
 let supabaseClientPromise;
@@ -264,12 +265,17 @@ export function calculateGoalStats(goal, habits = [], checkinsByHabit = {}, toda
   const daysElapsed = Math.min(totalDays, diffDays);
   const linkedHabitIds = new Set(goal.habit_ids || []);
   const linkedHabits = habits.filter((habit) => linkedHabitIds.has(habit.id));
+  const streaksByHabit = {};
   let totalHabitCompletions = 0;
   let totalMissedCount = 0;
   const completionDates = new Set();
 
   for (const habit of linkedHabits) {
-    for (const record of checkinsByHabit[habit.id] || []) {
+    const habitCheckins = (checkinsByHabit[habit.id] || []).filter(record =>
+      record.check_in_date >= startDate && record.check_in_date <= today
+    );
+    streaksByHabit[habit.id] = calculateCurrentStreak(habitCheckins, today);
+    for (const record of habitCheckins) {
       if (record.check_in_date >= startDate && record.check_in_date <= today &&
           Date.parse(record.check_in_date) < endExclusive) {
         if (record.status === 'completed') {
@@ -281,16 +287,29 @@ export function calculateGoalStats(goal, habits = [], checkinsByHabit = {}, toda
   }
 
   const completedDaysCount = completionDates.size;
+  const expired = goal.status !== 'completed' && diffDays >= totalDays;
+  const requiredHabitDays = linkedHabits.length * totalDays;
+  const completedHabitDays = Math.min(requiredHabitDays, totalHabitCompletions);
+  const currentStreakDays = Object.values(streaksByHabit).reduce((total, streak) => total + streak, 0);
+  const progressPercentage = goal.status === 'completed'
+    ? 100
+    : requiredHabitDays > 0
+      ? Math.round(((expired ? completedHabitDays : currentStreakDays) / requiredHabitDays) * 100)
+      : 0;
   return {
     totalDays,
     daysElapsed,
     daysRemaining: Math.max(0, totalDays - daysElapsed),
     completedDaysCount,
-    progressPercentage: totalDays > 0 ? Math.min(100, Math.round((completedDaysCount / totalDays) * 100)) : 0,
     totalHabitCompletions,
+    completedHabitDays,
+    requiredHabitDays,
     totalMissedCount,
     linkedHabits,
-    isCompleted: daysElapsed >= totalDays || goal.status === 'completed',
+    streaksByHabit,
+    isExpired: expired,
+    progressPercentage,
+    isCompleted: goal.status === 'completed' || progressPercentage >= 100,
   };
 }
 

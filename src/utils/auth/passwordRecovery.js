@@ -63,7 +63,7 @@ export function createRecovery(link, auth) {
       return id;
     } catch (error) {
       if (link.code && /verifier/i.test(error.message || '')) {
-        throw new Error('This link requires the browser that requested it. Request a new link here.', { cause: error });
+        throw new Error('This link could not be verified in this browser. Open the latest reset email on the device and browser where you requested it, or request a new link here.', { cause: error });
       }
       throw new Error(recoveryMessage(error), { cause: error });
     }
