@@ -1,9 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import gsap from 'gsap';
 import { AlertCircle } from 'lucide-react';
-import { getFriendlyAuthErrorMessage, updatePassword } from '../services/authService';
-import supabase from '../lib/supabase';
+import { passwordRecovery } from '../lib/supabase';
 import AuthLayout from '../components/auth/AuthLayout';
 
 export default function ResetPasswordPage() {
@@ -12,15 +11,10 @@ export default function ResetPasswordPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [recoveryReady, setRecoveryReady] = useState(false);
-  const configurationError = !supabase
-    ? 'Password reset is unavailable because this app is not configured. Please contact support.'
-    : null;
-  const visibleError = configurationError || error;
-  const navigate = useNavigate();
+  const [success, setSuccess] = useState(false);
+  const [linkError, setLinkError] = useState(null);
+  const visibleError = linkError || error;
   const containerRef = useRef(null);
-  const isResettingRef = useRef(false);
-  const isValidRecoveryRef = useRef(false);
-
 
   useEffect(() => {
     const prefersReducedMotion =
@@ -42,54 +36,13 @@ export default function ResetPasswordPage() {
     return () => ctx.revert();
   }, []);
 
-  // Validate the reset state
   useEffect(() => {
-    let mounted = true;
-
-    if (!supabase) return undefined;
-
-    const searchParams = new URLSearchParams(window.location.search);
-    const hashParams = new URLSearchParams(window.location.hash.slice(1));
-    const hasRecoveryParams = searchParams.has('code') || hashParams.get('type') === 'recovery';
-
-    // PKCE recovery links can emit SIGNED_IN after exchanging their code, so a
-    // valid session on this page is sufficient to complete the password reset.
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      if (!mounted) return;
-      
-      if (event === 'PASSWORD_RECOVERY' || (event === 'SIGNED_IN' && (hasRecoveryParams || session))) {
-        isValidRecoveryRef.current = true;
-        setRecoveryReady(true);
-        setError(null);
-      } else if (event === 'SIGNED_OUT' && !isResettingRef.current) {
-        // If they get signed out, they don't have a valid recovery session
-        setError('Your password reset link is invalid or has expired. If you opened the link in a different browser than where you requested it, please copy the link and open it in the original browser.');
-      }
-    });
-
-    // Fallback check after Supabase has processed the recovery URL.
-    const checkSession = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      
-      if (!mounted || isValidRecoveryRef.current) return;
-
-      if (session) {
-        isValidRecoveryRef.current = true;
-        setRecoveryReady(true);
-        setError(null);
-      } else {
-        setError('Invalid or expired password reset link. Please request a new one.');
-      }
-    };
-    
-    // Give Supabase a moment to process the URL tokens before checking
-    const timer = setTimeout(checkSession, 1500);
-
-    return () => {
-      mounted = false;
-      clearTimeout(timer);
-      subscription?.unsubscribe();
-    };
+    let active = true;
+    passwordRecovery.ready().then(
+      () => { if (active) setRecoveryReady(true); },
+      err => { if (active) setLinkError(err.message); }
+    );
+    return () => { active = false; };
   }, []);
 
   const validate = () => {
@@ -106,35 +59,37 @@ export default function ResetPasswordPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!recoveryReady || !supabase || !validate()) return;
+    if (loading || !recoveryReady || !validate()) return;
 
     try {
       setLoading(true);
       setError(null);
-      isResettingRef.current = true;
-      
-      // Double check session right before submitting to prevent "Auth session missing" error
-      const { data: { session }, error: sessionError } = await supabase.auth.getSession();
-      if (sessionError) throw sessionError;
-      if (!session) {
-        throw new Error('No active recovery session found. Please request a new reset link. Ensure you open the link in the exact same browser/device.');
-      }
-
-      await updatePassword(password);
-      await supabase.auth.signOut(); // Ensure temporary recovery session is destroyed
-      navigate('/login', { state: { message: 'Password reset successfully. Please log in with your new password.' } });
+      await passwordRecovery.update(password);
+      setPassword('');
+      setConfirmPassword('');
+      setSuccess(true);
     } catch (err) {
-      setError(getFriendlyAuthErrorMessage(err));
+      setError(err.message || 'Unable to reset password. Please try again.');
     } finally {
       setLoading(false);
     }
   };
 
+  if (success) {
+    return (
+      <AuthLayout heading="Password updated" supportingText="Your new password is ready to use.">
+        <Link className="block text-center font-semibold text-emerald-600" to="/login" replace>
+          Continue to Quitmark
+        </Link>
+      </AuthLayout>
+    );
+  }
+
   return (
     <div ref={containerRef} className="w-full">
       <AuthLayout
         heading="Create New Password"
-        supportingText="Please enter your new password below."
+        supportingText={linkError ? '' : recoveryReady ? 'Please enter your new password below.' : 'Verifying your reset link...'}
         hideNavigation={true}
       >
         <div className="w-full space-y-6">
@@ -146,7 +101,7 @@ export default function ResetPasswordPage() {
               <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
               <div className="space-y-2">
                 <span>{visibleError}</span>
-                {visibleError && (
+                {linkError && (
                   <Link to="/forgot-password" className="block font-semibold underline hover:no-underline">
                     Request a new reset link
                   </Link>
@@ -155,7 +110,7 @@ export default function ResetPasswordPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} noValidate className="space-y-4">
+          {recoveryReady && <form onSubmit={handleSubmit} noValidate className="space-y-4">
             <div>
               <label
                 htmlFor="password"
@@ -215,7 +170,7 @@ export default function ResetPasswordPage() {
               )}
             </button>
 
-          </form>
+          </form>}
         </div>
       </AuthLayout>
     </div>

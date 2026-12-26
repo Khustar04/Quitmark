@@ -22,9 +22,7 @@ import {
   updateHabit,
   deleteHabit,
   getAllUserCheckins,
-  clearCachedUser,
 } from '../services/habitService';
-import supabase from '../lib/supabase';
 import {
   getAllReminders,
   upsertReminder,
@@ -240,7 +238,7 @@ export default function DashboardPage() {
   const userId = user?.id;
 
   // Explicit Dashboard UI State determination to prevent UI state flashing
-  const isDashboardLoading = !initialized || loading;
+  const isDashboardLoading = !error && (!initialized || loading);
   const isDashboardEmpty = initialized && !loading && !error && habits.length === 0;
 
   const [editingHabit, setEditingHabit] = useState(null);
@@ -314,7 +312,7 @@ export default function DashboardPage() {
   }, [habits]);
 
   // Determine if user has habits or should use demo placeholders
-  const isUsingDemo = habits.length === 0 && !isDashboardLoading;
+  const isUsingDemo = isDashboardEmpty;
 
   // Leaderboard preview state
   const [leaderboardUsers, setLeaderboardUsers] = useState([]);
@@ -371,7 +369,9 @@ export default function DashboardPage() {
   }, [leaderboardUsers, userId, userName, user, isUsingDemo]);
 
   // Latest Goal state for featuring active cycle goal
-  const [latestGoal, setLatestGoal] = useState(null);
+  const [latestGoal, setLatestGoal] = useState(undefined);
+  const [cardError, setCardError] = useState(false);
+  const [remindersReady, setRemindersReady] = useState(false);
 
   const latestGoalStats = useMemo(() => {
     if (!latestGoal) return null;
@@ -385,11 +385,11 @@ export default function DashboardPage() {
 
   const containerRef = useRef(null);
   const requestIdRef = useRef(0);
-  const initializedRef = useRef(initialized);
+  const hasHabitsRef = useRef(habits.length > 0);
 
   useEffect(() => {
-    initializedRef.current = initialized;
-  }, [initialized]);
+    hasHabitsRef.current = habits.length > 0;
+  }, [habits.length]);
 
   // Parallelized dashboard data loading
   const loadDashboardData = useCallback(async () => {
@@ -397,77 +397,45 @@ export default function DashboardPage() {
     const currentReq = ++requestIdRef.current;
 
     try {
-      if (!initializedRef.current) {
+      if (!hasHabitsRef.current) {
         dispatch(setLoading(true));
       }
       dispatch(clearError());
 
-      const [habitsRes, checkinsRes, remindersRes, leaderboardRes, goalsRes] = await Promise.allSettled([
-        getHabits(),
-        getAllUserCheckins(),
-        getAllReminders(),
-        getLeaderboard(5),
-        userId ? getGoals(userId) : Promise.resolve([]),
-      ]);
-
-      if (currentReq !== requestIdRef.current) return;
-
-      if (habitsRes.status === 'fulfilled') {
-        dispatch(setHabits(habitsRes.value || []));
-      } else {
-        dispatch(setError(habitsRes.reason?.message || 'Failed to load habit data.'));
-      }
-
-      if (checkinsRes.status === 'fulfilled') {
-        dispatch(setCheckins(checkinsRes.value || []));
-      }
-
-      if (remindersRes.status === 'fulfilled') {
-        const rMap = {};
-        for (const r of remindersRes.value || []) {
-          rMap[r.habit_id] = r;
+      const isCurrent = () => currentReq === requestIdRef.current && isActiveUser(userId);
+      setCardError(false);
+      const loadCard = async (request, apply) => {
+        try {
+          const rows = await request;
+          if (isCurrent()) apply(rows || []);
+        } catch (err) {
+          if (isCurrent()) {
+            setCardError(true);
+            console.warn('[Quitmark] Dashboard card unavailable', err.message);
+          }
         }
-        setRemindersMap(rMap);
-      }
+      };
 
-      if (leaderboardRes.status === 'fulfilled') {
-        setLeaderboardUsers(leaderboardRes.value || []);
-      }
+      // Secondary cards can settle independently of the daily check-in UI.
+      void loadCard(getAllReminders(), rows => {
+        setRemindersReady(true);
+        setRemindersMap(Object.fromEntries(rows.map(row => [row.habit_id, row])));
+      });
+      void loadCard(getLeaderboard(5), setLeaderboardUsers);
+      void loadCard(getGoals(userId), rows => {
+        setLatestGoal(rows.find(g => !g.status || g.status === 'active') || rows[0] || null);
+      });
 
-      if (goalsRes.status === 'fulfilled' && Array.isArray(goalsRes.value)) {
-        const userGoals = goalsRes.value;
-        const activeGoals = userGoals.filter((g) => g.status === 'active' || !g.status);
-        const latest = activeGoals[0] || userGoals[0] || null;
-        setLatestGoal(latest);
-      }
+      const [items, checkins] = await Promise.all([getHabits(), getAllUserCheckins()]);
+      if (!isCurrent()) return;
+      dispatch(setHabits(items || []));
+      dispatch(setCheckins(checkins || []));
     } catch (err) {
-      dispatch(setError(err.message || 'Failed to load habit data.'));
-    } finally {
-      if (currentReq === requestIdRef.current) {
-        dispatch(setLoading(false));
+      if (currentReq === requestIdRef.current && isActiveUser(userId)) {
+        dispatch(setError(err.message || 'Failed to load habit data.'));
       }
     }
   }, [dispatch, userId]);
-
-  const handleResyncSession = useCallback(async () => {
-    dispatch(clearError());
-    dispatch(setLoading(true));
-    try {
-      const res = supabase ? await supabase.auth.refreshSession().catch(() => null) : null;
-      if (!res?.data?.session || res?.error) {
-        const { forceSignOut } = await import('../services/authService');
-        await forceSignOut();
-        return;
-      }
-      clearCachedUser();
-      await loadDashboardData();
-    } catch {
-      const { forceSignOut } = await import('../services/authService');
-      await forceSignOut();
-    } finally {
-      dispatch(setLoading(false));
-    }
-  }, [dispatch, loadDashboardData]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -572,12 +540,12 @@ export default function DashboardPage() {
   }, []);
 
   useEffect(() => {
-    if (!isNativeApp() || habits.length === 0) return;
+    if (!remindersReady || !isNativeApp() || habits.length === 0) return;
     const timer = setTimeout(() => {
       syncAllNativeHabitReminders(habits, remindersMap, checkinsByHabit, { userId });
     }, 1500);
     return () => clearTimeout(timer);
-  }, [habits, remindersMap, checkinsByHabit, userId]);
+  }, [habits, remindersMap, checkinsByHabit, userId, remindersReady]);
 
   // GSAP animation for smooth entry — dynamically imported to avoid blocking dashboard critical path
   useEffect(() => {
@@ -585,7 +553,7 @@ export default function DashboardPage() {
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    if (prefersReducedMotion || !containerRef.current) return;
+    if (loading || prefersReducedMotion || !containerRef.current) return;
 
     let active = true;
     let ctx;
@@ -600,7 +568,7 @@ export default function DashboardPage() {
             opacity: 0,
             y: 10,
             duration: 0.3,
-            stagger: 0.04,
+            stagger: { amount: 0.15 },
             ease: 'power2.out',
           });
         }
@@ -681,6 +649,10 @@ export default function DashboardPage() {
   };
 
   const handleReminderClick = (habit) => {
+    if (!remindersReady) {
+      dispatch(setError('Reminders are not available yet. Please retry.'));
+      return;
+    }
     setReminderHabit(habit);
   };
 
@@ -842,6 +814,15 @@ export default function DashboardPage() {
   const ringOffset = ringCircumference - (completionPercentage / 100) * ringCircumference;
   const remainingCount = Math.max(0, totalHabitsCount - todayCompletedCount);
 
+  if (error && !habits.length) {
+    return (
+      <div role="alert" className="m-6 rounded-xl bg-red-500/10 p-5 text-sm dark:text-white">
+        {error}{' '}
+        <button type="button" className="font-semibold underline" onClick={loadDashboardData}>Retry</button>
+      </div>
+    );
+  }
+
   return (
     <div
       ref={containerRef}
@@ -849,6 +830,13 @@ export default function DashboardPage() {
     >
       {/* Automatic Notification Permission Modal */}
       <NotificationPermissionModal />
+
+      {cardError && !error && (
+        <div role="status" className="mx-4 mt-3 text-sm">
+          Some dashboard data is unavailable.{' '}
+          <button type="button" className="underline" onClick={loadDashboardData}>Retry</button>
+        </div>
+      )}
 
       {/* Error Alert */}
       {error && (
@@ -863,10 +851,10 @@ export default function DashboardPage() {
           <div className="flex items-center gap-3 shrink-0 self-end sm:self-center">
             <button
               type="button"
-              onClick={handleResyncSession}
+              onClick={loadDashboardData}
               className="px-2.5 py-1 text-xs font-semibold rounded bg-red-500/20 hover:bg-red-500/30 text-red-300 transition-colors cursor-pointer"
             >
-              Re-sync Session
+              Retry
             </button>
             <button
               type="button"
@@ -1039,7 +1027,9 @@ export default function DashboardPage() {
             />
 
             {/* Active Cycle Goal & Sprint Card */}
-            {latestGoal ? (
+            {latestGoal === undefined ? (
+              <span className="text-sm opacity-70">{cardError ? 'Goal unavailable' : 'Loading goal...'}</span>
+            ) : latestGoal ? (
               <Link
                 to="/goals"
                 className="block rounded-2xl bg-white dark:bg-[#141a1e] border border-slate-200/80 dark:border-white/[0.06] p-4 mt-3 text-left shadow-sm active:scale-[0.99] transition-all group"
@@ -1548,7 +1538,9 @@ export default function DashboardPage() {
                     </blockquote>
 
                     {/* Active Cycle Goal */}
-                    {latestGoal ? (
+                    {latestGoal === undefined ? (
+              <span className="text-sm opacity-70">{cardError ? 'Goal unavailable' : 'Loading goal...'}</span>
+            ) : latestGoal ? (
                       <Link
                         to="/goals"
                         className="group pt-2.5 border-t border-slate-100 dark:border-[#272a2d] flex flex-col gap-1.5 transition-colors hover:opacity-95 block"

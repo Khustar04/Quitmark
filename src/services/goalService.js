@@ -1,3 +1,4 @@
+import { requestWithRetry } from '../utils/auth/requestRetry.js';
 import { getLocalDateString } from '../utils/streaks/dateUtils';
 
 const STORAGE_PREFIX = 'quitmark_goals_';
@@ -23,47 +24,7 @@ const getAuthHelpers = async () => {
   return authHelpersPromise;
 };
 
-const runWithSessionRefresh = async (request) => {
-  let skewRetries = 2;
-  let authRetries = 1;
-
-  while (true) {
-    const response = await request();
-    if (!response.error) {
-      return response;
-    }
-
-    const {
-      isClockSkewError,
-      isAuthenticationError,
-      refreshSessionOrThrow,
-      forceSignOut,
-    } = await getAuthHelpers();
-
-    if (isClockSkewError(response.error)) {
-      if (skewRetries > 0) {
-        skewRetries--;
-        await new Promise((resolve) => setTimeout(resolve, 800));
-        if (skewRetries === 0) {
-          await refreshSessionOrThrow();
-        }
-        continue;
-      }
-      if (forceSignOut) {
-        await forceSignOut();
-      }
-      throw new Error("Session expired. Sign in again.");
-    }
-
-    if (isAuthenticationError(response.error) && authRetries > 0) {
-      authRetries--;
-      await refreshSessionOrThrow();
-      continue;
-    }
-
-    return response;
-  }
-};
+const runWithSessionRefresh = async request => requestWithRetry(request, await getAuthHelpers());
 
 const getStorageKey = (userId) => `${STORAGE_PREFIX}${userId}`;
 

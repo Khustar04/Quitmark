@@ -1,11 +1,6 @@
 import { withQueuedCheckins } from './checkinQueue';
 import supabase from '../lib/supabase';
-import {
-  isAuthenticationError,
-  isClockSkewError,
-  refreshSessionOrThrow,
-  syncUserTimezone,
-} from './authService';
+import { requestWithSession, isClockSkewError, syncUserTimezone } from './authService';
 import { getLocalDateString } from '../utils/streaks/dateUtils';
 import { invalidateLeaderboardCache } from './leaderboardService';
 import { getHabitCategory } from '../utils/habitCategoryUtils';
@@ -91,12 +86,6 @@ const getAuthenticatedUser = async () => {
 
   const { data: { session }, error } = await supabase.auth.getSession();
   if (error || !session?.user) {
-    const { data: refreshed } = await supabase.auth.refreshSession().catch(() => ({ data: {} }));
-    if (refreshed?.session?.user) {
-      cachedUser = refreshed.session.user;
-      cachedUserExpiry = now + 5000;
-      return cachedUser;
-    }
     throw new Error('You must be logged in to perform this action.');
   }
 
@@ -105,65 +94,11 @@ const getAuthenticatedUser = async () => {
   return cachedUser;
 };
 
-/**
- * Executes a Supabase query with automatic retry for transient clock skew
- * ("JWT issued at future", PGRST303) errors and expired sessions.
- * When clock-skew retries are exhausted, forces a clean sign-out so the user
- * can log in fresh and get a valid server-generated JWT.
- */
-const withClockSkewRetry = async (queryFn, retries = 2, authRetries = 1) => {
-  try {
-    const { data, error, status } = await queryFn();
-    if (error && status === 0) throw Object.assign(new Error(error.message), {offline:true});
-    if (error) {
-      if (isClockSkewError(error)) {
-        if (retries > 0) {
-          await new Promise((resolve) => setTimeout(resolve, 800));
-          if (retries === 1) {
-            try {
-              await refreshSessionOrThrow();
-            } catch {
-              // refreshSessionOrThrow already called forceSignOut on failure
-              return null;
-            }
-          }
-          return withClockSkewRetry(queryFn, retries - 1, authRetries);
-        }
-        // All retries exhausted — the token is unrecoverably stale. Force sign out.
-        const { forceSignOut } = await import('./authService');
-        await forceSignOut();
-        return null;
-      }
-      if (isAuthenticationError(error) && authRetries > 0) {
-        await refreshSessionOrThrow();
-        return withClockSkewRetry(queryFn, retries, authRetries - 1);
-      }
-      throw new Error(getFriendlyDbErrorMessage(error));
-    }
-    return data;
-  } catch (err) {
-    if (isClockSkewError(err)) {
-      if (retries > 0) {
-        await new Promise((resolve) => setTimeout(resolve, 800));
-        if (retries === 1) {
-          try {
-            await refreshSessionOrThrow();
-          } catch {
-            return null;
-          }
-        }
-        return withClockSkewRetry(queryFn, retries - 1, authRetries);
-      }
-      const { forceSignOut } = await import('./authService');
-      await forceSignOut();
-      return null;
-    }
-    if (isAuthenticationError(err) && authRetries > 0) {
-      await refreshSessionOrThrow();
-      return withClockSkewRetry(queryFn, retries, authRetries - 1);
-    }
-    throw err;
-  }
+const runQuery = async query => {
+  const { data, error, status } = await requestWithSession(query);
+  if (error && status === 0) throw Object.assign(new Error(error.message), { offline: true });
+  if (error) throw new Error(getFriendlyDbErrorMessage(error));
+  return data;
 };
 
 const CATEGORY_STORAGE_PREFIX = 'quitmark_habit_categories_';
@@ -216,9 +151,9 @@ export const getHabits = async ({ force = false } = {}) => {
     return inFlightHabitsPromise;
   }
 
-  inFlightHabitsPromise = (async () => {
+  const pending = (async () => {
     try {
-      const data = await withClockSkewRetry(() =>
+      const data = await runQuery(() =>
         supabase
           .from('habits')
           .select('id, name, created_at, updated_at, user_id')
@@ -234,9 +169,10 @@ export const getHabits = async ({ force = false } = {}) => {
       cachedHabitsTime = Date.now();
       return cachedHabits;
     } finally {
-      inFlightHabitsPromise = null;
+      if (inFlightHabitsPromise === pending) inFlightHabitsPromise = null;
     }
   })();
+  inFlightHabitsPromise = pending;
 
   return inFlightHabitsPromise;
 };
@@ -259,7 +195,7 @@ export const createHabit = async (nameOrData, categoryParam) => {
     throw new Error('Habit name must be 50 characters or less.');
   }
 
-  const result = await withClockSkewRetry(() =>
+  const result = await runQuery(() =>
     supabase
       .from('habits')
       .insert({
@@ -298,7 +234,7 @@ export const updateHabit = async (id, nameOrData, categoryParam) => {
     throw new Error('Habit name must be 50 characters or less.');
   }
 
-  const result = await withClockSkewRetry(() =>
+  const result = await runQuery(() =>
     supabase
       .from('habits')
       .update({
@@ -330,7 +266,7 @@ export const updateHabit = async (id, nameOrData, categoryParam) => {
 export const deleteHabit = async (id) => {
   const user = await getAuthenticatedUser();
 
-  await withClockSkewRetry(() =>
+  await runQuery(() =>
     supabase
       .from('habits')
       .delete()
@@ -360,9 +296,9 @@ export const getAllUserCheckins = async ({ force = false } = {}) => {
     return inFlightCheckinsPromise;
   }
 
-  inFlightCheckinsPromise = (async () => {
+  const pending = (async () => {
     try {
-      const data = await withClockSkewRetry(() =>
+      const data = await runQuery(() =>
         supabase
           .from('habit_checkins')
           .select('id, habit_id, check_in_date, status, user_id')
@@ -374,9 +310,10 @@ export const getAllUserCheckins = async ({ force = false } = {}) => {
       cachedCheckinsTime = Date.now();
       return withQueuedCheckins(user.id, cachedCheckins);
     } finally {
-      inFlightCheckinsPromise = null;
+      if (inFlightCheckinsPromise === pending) inFlightCheckinsPromise = null;
     }
   })();
+  inFlightCheckinsPromise = pending;
 
   return inFlightCheckinsPromise;
 };
@@ -395,7 +332,7 @@ export const upsertTodayCheckin = async (habitId, status, expected) => {
     throw new Error('Invalid status. Status must be "completed" or "missed".');
   }
 
-  const result = await withClockSkewRetry(() =>
+  const result = await runQuery(() =>
     supabase
       .from('habit_checkins')
       .upsert(
@@ -425,7 +362,7 @@ export const deleteTodayCheckin = async (habitId, expected) => {
   const today = getLocalDateString();
   if (expected && (expected.userId !== user.id || expected.day !== today)) throw Error('Check-in expired.');
 
-  const deleted = await withClockSkewRetry(() =>
+  const deleted = await runQuery(() =>
     supabase
       .from('habit_checkins')
       .delete()
@@ -447,7 +384,7 @@ export const deleteTodayCheckin = async (habitId, expected) => {
 export const getHabitById = async (id) => {
   const user = await getAuthenticatedUser();
 
-  return await withClockSkewRetry(() =>
+  return await runQuery(() =>
     supabase
       .from('habits')
       .select('id, name, created_at, updated_at, user_id')
@@ -463,7 +400,7 @@ export const getHabitById = async (id) => {
 export const getHabitCheckins = async (habitId) => {
   const user = await getAuthenticatedUser();
 
-  const data = await withClockSkewRetry(() =>
+  const data = await runQuery(() =>
     supabase
       .from('habit_checkins')
       .select('id, habit_id, check_in_date, status, user_id')

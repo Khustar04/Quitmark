@@ -1,4 +1,6 @@
+import { requestWithRetry } from '../utils/auth/requestRetry.js';
 import supabase from '../lib/supabase';
+import { passwordResetUrl } from '../utils/auth/passwordRecovery';
 import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
 
@@ -68,7 +70,7 @@ const ensureClient = () => {
 const withTimeout = (promise, ms = 15000) => {
   return new Promise((resolve, reject) => {
     const timeoutId = setTimeout(
-      () => reject(new Error('Request timed out. Please check your Supabase SMTP configuration as the server took too long to respond.')),
+      () => reject(new Error('Request timed out. Please check your connection and retry.')),
       ms
     );
 
@@ -120,7 +122,7 @@ export const notifyClockSkewDetected = async () => {
 export const isClockSkewError = (error) => {
   if (!error) return false;
   const code = error?.code || '';
-  if (code === 'PGRST303') return true;
+  if (code === 'PGRST303' && /expired/i.test(error.message)) return false;
 
   const message = (error?.message || error?.toString?.() || '').toLowerCase();
   const description = (error?.error_description || error?.description || '').toLowerCase();
@@ -158,49 +160,18 @@ export const isAuthenticationError = (error) => {
     message.includes('authentication is required');
 };
 
-/**
- * Evicts stale or rejected auth tokens from localStorage, signs out Supabase client,
- * and notifies the application to cleanly navigate to /login.
- */
-export const forceSignOut = async () => {
-  if (typeof window !== 'undefined' && window.localStorage) {
-    try {
-      for (let i = localStorage.length - 1; i >= 0; i--) {
-        const key = localStorage.key(i);
-        if (key && key.startsWith('sb-') && key.endsWith('-auth-token')) {
-          localStorage.removeItem(key);
-        }
-      }
-    } catch {
-      // Ignore
-    }
-  }
-  if (supabase) {
-    await supabase.auth.signOut().catch(() => {});
-  }
-  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-    window.dispatchEvent(new CustomEvent('quitmark:session-expired'));
-  }
-};
-
-/**
- * Refreshes the session after a Supabase request rejects its access token.
- * Callers retry exactly once, preventing request loops for revoked sessions.
- * If the refresh fails, forces sign out to avoid leaving the app in an invalid state.
- */
-export const refreshSessionOrThrow = async () => {
+// Supabase emits SIGNED_OUT for invalid sessions. Temporary transport
+// failures must not clear this or other projects' local sessions.
+export const refreshSessionOrThrow = () => runSingleAuthRequest('refresh', async () => {
   ensureClient();
   const { data, error } = await supabase.auth.refreshSession();
-  if (error || !data?.session?.user) {
-    await forceSignOut();
-    throw new Error('Your session has expired. Please log in again.');
-  }
-  // Notify that the session recovered (auto-dismiss clock skew banner)
-  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-    window.dispatchEvent(new CustomEvent('quitmark:session-recovered'));
-  }
+  if (error || !data?.session?.user) throw new Error('Unable to refresh your session. Please retry.');
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('quitmark:session-recovered'));
   return data.session;
-};
+});
+
+export const requestWithSession = request =>
+  requestWithRetry(request, { isClockSkewError, isAuthenticationError, refreshSessionOrThrow });
 
 const runSingleAuthRequest = (key, request) => {
   let pending = pendingAuthRequests.get(key);
@@ -306,61 +277,6 @@ export const signOut = async () => {
   }
 };
 
-/**
- * Retrieves the current session from Supabase.
- */
-export const getSession = async () => {
-  if (!supabase) return { session: null, user: null };
-  try {
-    const { data, error } = await supabase.auth.getSession();
-    if (error) {
-      console.warn('[Quitmark] Error fetching initial session:', error);
-      const msg = (error.message || '').toLowerCase();
-      if (msg.includes('future') || msg.includes('jwt') || error.code === 'PGRST303') {
-        await new Promise((res) => setTimeout(res, 500));
-        const { data: refreshed, error: refErr } = await supabase.auth.refreshSession().catch(() => ({ data: {}, error: null }));
-        if (!refErr && refreshed?.session) {
-          return { session: refreshed.session, user: refreshed.session.user || null };
-        }
-      }
-      return { session: null, user: null };
-    }
-
-    // Proactively check if the access_token has an iat from the future
-    if (data?.session?.access_token && typeof data.session.access_token === 'string') {
-      try {
-        const parts = data.session.access_token.split('.');
-        if (parts.length === 3) {
-          const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-          const payload = JSON.parse(
-            typeof atob === 'function'
-              ? atob(base64)
-              : (globalThis.Buffer?.from(base64, 'base64').toString('utf-8') || '{}')
-          );
-          const currentSec = Math.floor(Date.now() / 1000);
-          if (payload?.iat && payload.iat > currentSec) {
-            console.warn('[Quitmark] Loaded session token iat is in the future. Forcing immediate refresh.');
-            const { data: refreshed, error: refErr } = await supabase.auth.refreshSession().catch(() => ({ data: {}, error: null }));
-            if (!refErr && refreshed?.session) {
-              return { session: refreshed.session, user: refreshed.session.user || null };
-            }
-          }
-        }
-      } catch {
-        // Fall through safely
-      }
-    }
-
-    return { session: data.session, user: data.session?.user || null };
-  } catch (err) {
-    console.warn('[Quitmark] Unexpected error fetching session:', err);
-    return { session: null, user: null };
-  }
-};
-
-/**
- * Subscribes to Supabase authentication state changes.
- */
 export const onAuthStateChange = (callback) => {
   if (!supabase) {
     return { data: { subscription: { unsubscribe: () => {} } } };
@@ -392,55 +308,12 @@ export const syncUserTimezone = async () => {
 
   syncTimezonePromise = (async () => {
     try {
-      let retries = 2;
-      let authRetries = 1;
-      let result;
-
-      while (retries >= 0) {
-        result = await supabase.rpc('set_my_time_zone', {
-          requested_time_zone: timeZone,
-        });
-
-        if (!result.error) {
-          lastSyncedTimezone = timeZone;
-          return;
-        }
-
-        if (isClockSkewError(result.error)) {
-          if (retries > 0) {
-            retries--;
-            await new Promise((resolve) => setTimeout(resolve, 800));
-            if (retries === 0) {
-              try {
-                await refreshSessionOrThrow();
-              } catch {
-                break;
-              }
-            }
-            continue;
-          }
-        }
-
-        if (isAuthenticationError(result.error) && authRetries > 0) {
-          authRetries--;
-          try {
-            await refreshSessionOrThrow();
-            continue;
-          } catch {
-            break;
-          }
-        }
-
-        break;
-      }
-
-      if (result?.error) {
-        if (isClockSkewError(result.error)) {
-          console.warn('[Quitmark] Clock skew detected during time zone sync: Device clock is ahead of server time.');
-        } else {
-          console.warn('[Quitmark] Unable to synchronize user time zone:', result.error);
-        }
-      }
+      const result = await requestWithSession(() => supabase.rpc('set_my_time_zone', {
+        requested_time_zone: timeZone,
+      }));
+      if (!result.error) lastSyncedTimezone = timeZone;
+    } catch {
+      // Best effort. A later auth event can retry the sync.
     } finally {
       syncTimezonePromise = null;
     }
@@ -454,14 +327,11 @@ export const syncUserTimezone = async () => {
  */
 export const sendPasswordResetEmail = async (email) => {
   ensureClient();
-  const redirectUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}/reset-password`
-      : '/reset-password';
+  const redirectUrl = passwordResetUrl(window.location.origin, Capacitor.isNativePlatform());
 
   const { error } = await runSingleAuthRequest(
     `password-reset:${email.trim().toLowerCase()}`,
-    () => supabase.auth.resetPasswordForEmail(email, {
+    () => supabase.auth.resetPasswordForEmail(email.trim(), {
       redirectTo: redirectUrl,
     })
   );
@@ -469,20 +339,4 @@ export const sendPasswordResetEmail = async (email) => {
   if (error) {
     throw new Error(getFriendlyAuthErrorMessage(error));
   }
-};
-
-/**
- * Updates the user's password securely (requires an active session).
- */
-export const updatePassword = async (newPassword) => {
-  ensureClient();
-  const { data, error } = await supabase.auth.updateUser({
-    password: newPassword,
-  });
-
-  if (error) {
-    throw new Error(getFriendlyAuthErrorMessage(error));
-  }
-
-  return data;
 };

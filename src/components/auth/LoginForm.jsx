@@ -1,8 +1,6 @@
 import { useState } from 'react';
-import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { useDispatch } from 'react-redux';
+import { Link, useLocation } from 'react-router-dom';
 import { signInWithEmail } from '../../services/authService';
-import { setAuth } from '../../store/slices/authSlice';
 import GoogleAuthButton from './GoogleAuthButton';
 import { AlertCircle, CheckCircle2 } from 'lucide-react';
 
@@ -13,8 +11,6 @@ export default function LoginForm() {
   const [serverError, setServerError] = useState(null);
   const [loading, setLoading] = useState(false);
 
-  const dispatch = useDispatch();
-  const navigate = useNavigate();
   const location = useLocation();
   const successMessage = location.state?.message;
 
@@ -44,11 +40,8 @@ export default function LoginForm() {
 
     try {
       setLoading(true);
-      const data = await signInWithEmail(email.trim(), password);
-      if (data?.session) {
-        dispatch(setAuth({ user: data.user, session: data.session }));
-        navigate('/dashboard');
-      }
+      void import('../../pages/DashboardPage').catch(() => {});
+      await signInWithEmail(email.trim(), password);
     } catch (err) {
       setServerError(err.message || 'Failed to log in. Please try again.');
     } finally {

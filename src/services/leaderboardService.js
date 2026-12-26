@@ -1,10 +1,5 @@
 import { supabase } from '../lib/supabase';
-import {
-  isAuthenticationError,
-  isClockSkewError,
-  refreshSessionOrThrow,
-  forceSignOut,
-} from './authService';
+import { requestWithSession } from './authService';
 
 let cachedLeaderboard = null;
 let cachedLeaderboardLimit = 0;
@@ -54,51 +49,21 @@ export async function getLeaderboard(limitCount = 50, { force = false } = {}) {
     return (data || []).slice(0, requestedLimit);
   }
 
-  inFlightLeaderboardPromise = (async () => {
+  const pending = (async () => {
     try {
-      let retries = 2;
-      let authRetries = 1;
-      while (retries >= 0) {
-        const { data, error } = await supabase.rpc('get_leaderboard', {
-          limit_count: fetchLimit,
-        });
-
-        if (error) {
-          if (isClockSkewError(error)) {
-            if (retries > 0) {
-              await new Promise((res) => setTimeout(res, 800));
-              if (retries === 1) {
-                try {
-                  await refreshSessionOrThrow();
-                } catch {
-                  return [];
-                }
-              }
-              retries--;
-              continue;
-            }
-            await forceSignOut();
-            return [];
-          }
-          if (isAuthenticationError(error) && authRetries > 0) {
-            await refreshSessionOrThrow();
-            authRetries--;
-            continue;
-          }
-          console.error('Error fetching leaderboard:', error);
-          throw new Error(error.message || 'Failed to fetch leaderboard');
-        }
-
-        cachedLeaderboard = Array.isArray(data) ? data : [];
-        cachedLeaderboardLimit = fetchLimit;
-        cachedLeaderboardTime = Date.now();
-        return cachedLeaderboard;
-      }
-      return [];
+      const { data, error } = await requestWithSession(() =>
+        supabase.rpc('get_leaderboard', { limit_count: fetchLimit })
+      );
+      if (error) throw new Error(error.message || 'Failed to fetch leaderboard');
+      cachedLeaderboard = Array.isArray(data) ? data : [];
+      cachedLeaderboardLimit = fetchLimit;
+      cachedLeaderboardTime = Date.now();
+      return cachedLeaderboard;
     } finally {
-      inFlightLeaderboardPromise = null;
+      if (inFlightLeaderboardPromise === pending) inFlightLeaderboardPromise = null;
     }
   })();
+  inFlightLeaderboardPromise = pending;
 
   const result = await inFlightLeaderboardPromise;
   return (result || []).slice(0, requestedLimit);

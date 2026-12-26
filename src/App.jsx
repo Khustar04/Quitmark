@@ -2,7 +2,7 @@ import { useCheckinSync } from './hooks/useCheckinSync';
 import { useEffect, useRef, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { useDispatch } from 'react-redux';
-import { getSession, onAuthStateChange, forceSignOut } from './services/authService';
+import { onAuthStateChange } from './services/authService';
 import { setAuth, clearAuth } from './store/slices/authSlice';
 import { resetHabitsState } from './store/slices/habitsSlice';
 import { syncUserTimezone } from './services/authService';
@@ -67,8 +67,6 @@ export default function App() {
       clearCachedTimezone();
       dispatch(clearAuth());
       dispatch(resetHabitsState());
-      // Clean up push subscription on logout
-      unsubscribeFromPush().catch(() => {});
     };
 
     const isConfirmationUrl = () => {
@@ -109,84 +107,36 @@ export default function App() {
       }
     }
 
-    const applySession = (session, user) => {
-      // Security guard: Email confirmation must NOT grant direct application access.
-      if (isConfirmationUrl()) {
-        clearUserState();
-        return;
-      }
-
-      if (!session || !user) {
-        clearUserState();
-        return;
-      }
-
-      if (activeUserIdRef.current && activeUserIdRef.current !== user.id) {
-        dispatch(resetHabitsState());
-        clearNotifiedStreakHabitIds();
-      }
-      activeUserIdRef.current = user.id;
-      setActiveUserId(user.id);
-      setNotificationUser(user.id);
-      dispatch(setAuth({ user, session }));
-      void syncUserTimezone();
-    };
-
-    // 1. Initial session verification
-    getSession().then(async ({ session, user }) => {
-      if (!session || !user) {
-        clearUserState();
-        return;
-      }
-      // Proactively verify the token against the Supabase server
-      try {
-        const { data: userData, error: userError } = await supabase.auth.getUser();
-        if (userError || !userData?.user) {
-          console.warn('[Quitmark] Initial session rejected by server:', userError);
-          const { data: refreshed, error: refError } = await supabase.auth.refreshSession().catch(() => ({ data: {}, error: null }));
-          if (refError || !refreshed?.session?.user) {
-            await forceSignOut();
-            clearUserState();
-            dispatch(clearAuth());
-            return;
-          }
-          applySession(refreshed.session, refreshed.session.user);
-          return;
-        }
-      } catch (err) {
-        console.warn('[Quitmark] Server session check error:', err);
-      }
-      applySession(session, user);
-    });
-
-    // 2. Handle session expiration event across the entire app
-    const handleSessionExpired = () => {
-      clearUserState();
-      dispatch(clearAuth());
-    };
-    window.addEventListener('quitmark:session-expired', handleSessionExpired);
-
-    // 2. Subscribe to auth events (LOGIN, LOGOUT, TOKEN_REFRESH, OAUTH_REDIRECT)
+    // Let the SDK restore and refresh its own session. A second startup read
+    // could finish after SIGNED_IN and overwrite a successful login.
+    let disposed = false;
+    let receivedChange = false;
+    let timezoneTimer;
+    if (!supabase) clearUserState();
     const { data: { subscription } } = onAuthStateChange((event, session) => {
-      if (session?.user) {
-        applySession(session, session.user);
-      } else if (event === 'SIGNED_OUT' || !session) {
+      if (disposed || (event === 'INITIAL_SESSION' && receivedChange)) return;
+      if (event !== 'INITIAL_SESSION') receivedChange = true;
+      if (event === 'SIGNED_OUT' || isConfirmationUrl() ||
+          (event === 'INITIAL_SESSION' && !session)) {
+        clearTimeout(timezoneTimer);
         clearUserState();
+        if (event === 'SIGNED_OUT') void unsubscribeFromPush().catch(() => {});
+        return;
       }
-    });
 
-    // 3. Proactively refresh/verify session when resuming app from background (critical for PWA)
-    const handleVisibilityChange = async () => {
-      if (document.visibilityState === 'visible') {
-        const { session, user } = await getSession();
-        if (session && user) {
-          applySession(session, user);
-        } else {
-          clearUserState();
-        }
+      const user = session?.user;
+      if (!user) return;
+      if (activeUserIdRef.current !== user.id) {
+        if (activeUserIdRef.current) clearUserState();
+        activeUserIdRef.current = user.id;
+        setActiveUserId(user.id);
+        setNotificationUser(user.id);
       }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+      dispatch(setAuth({ user, session }));
+      // Run outside the auth callback so the SDK can release its lock.
+      clearTimeout(timezoneTimer);
+      timezoneTimer = setTimeout(() => void syncUserTimezone(), 0);
+    });
 
     // 4. Handle Capacitor native deep link redirect (e.g. from Google OAuth callback)
     let appUrlListener = null;
@@ -254,9 +204,9 @@ export default function App() {
     }
 
     return () => {
+      disposed = true;
+      clearTimeout(timezoneTimer);
       subscription?.unsubscribe();
-      window.removeEventListener('quitmark:session-expired', handleSessionExpired);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (appUrlListener) {
         appUrlListener.then((handle) => handle.remove()).catch(() => {});
       }
@@ -282,11 +232,11 @@ export default function App() {
           <Route path="/verify-email" element={<ConfirmEmailPage />} />
 
           {/* 2. Standalone Authentication Routes (No Sidebar, No Navbar, No Footer) */}
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route element={<PublicAuthRoute />}>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/signup" element={<SignupPage />} />
-            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-            <Route path="/reset-password" element={<ResetPasswordPage />} />
           </Route>
 
           {/* 3. Public Website & Marketing / App Shell Routes */}

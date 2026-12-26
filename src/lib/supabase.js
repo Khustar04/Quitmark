@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { createRecovery, readRecoveryLink } from '../utils/auth/passwordRecovery';
 
 const getEnv = (key) => {
   if (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env[key]) {
@@ -19,6 +20,45 @@ if (!supabaseUrl || !supabasePublishableKey) {
   );
 }
 
+const recoveryLink = typeof window === 'undefined' ? null : readRecoveryLink(window.location.href);
+if (recoveryLink) {
+  window.history.replaceState(null, '', '/reset-password');
+}
+if (typeof window !== 'undefined') {
+  // A second email opened in this tab may change only the URL fragment.
+  window.addEventListener('hashchange', () => {
+    if (window.location.hash && readRecoveryLink(window.location.href)) window.location.reload();
+  });
+}
+
+// Keep the email session out of the app's localStorage and cross-tab auth events.
+function recoveryAuth() {
+  if (!supabaseUrl || !supabasePublishableKey || !recoveryLink || recoveryLink.error) return null;
+  const auth = {
+    storageKey: 'quitmark-recovery',
+    persistSession: false,
+    autoRefreshToken: false,
+    detectSessionInUrl: false,
+  };
+  if (recoveryLink.code) {
+    // Legacy PKCE links need the issuing browser's verifier, never its login session.
+    const key = 'sb-' + new URL(supabaseUrl).hostname.split('.')[0] + '-auth-token-code-verifier';
+    const verifier = window.localStorage.getItem(key);
+    const memory = new Map();
+    if (verifier?.includes('/recovery')) memory.set(auth.storageKey + '-code-verifier', verifier);
+    auth.flowType = 'pkce';
+    auth.persistSession = true;
+    auth.storage = {
+      getItem: name => memory.get(name) ?? null,
+      setItem: (name, value) => { memory.set(name, value); },
+      removeItem: name => { memory.delete(name); },
+    };
+  }
+  return createClient(supabaseUrl, supabasePublishableKey, { auth }).auth;
+}
+
+export const passwordRecovery = createRecovery(recoveryLink, recoveryAuth());
+
 // Client initialization - safe fallback if env variables are not yet configured
 export const supabase =
   supabaseUrl && supabasePublishableKey
@@ -30,80 +70,13 @@ export const supabase =
           storage: typeof window !== 'undefined' ? window.localStorage : undefined,
         },
         global: {
-          fetch: async (url, options) => {
-            let response = await fetch(url, options);
-            const urlStr = typeof url === 'string' ? url : url?.url || '';
-            const isAuthEndpoint = urlStr.includes('/auth/v1/');
-
-            if (response.status === 401 && !isAuthEndpoint) {
-              try {
-                const clone = response.clone();
-                const bodyText = await clone.text();
-                const hasClockSkewBody =
-                  bodyText.includes('future') || bodyText.includes('PGRST303');
-
-                if (hasClockSkewBody) {
-                  const serverDateHeader = response.headers.get('date');
-                  const serverTimeMs = serverDateHeader ? new Date(serverDateHeader).getTime() : 0;
-                  const driftMs = serverTimeMs ? Date.now() - serverTimeMs : 0;
-
-                  // If measured drift is large (≥5s), dispatch the UI banner event
-                  if (driftMs > 5000 && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-                    window.dispatchEvent(
-                      new CustomEvent('quitmark:clock-skew', {
-                        detail: {
-                          driftMs,
-                          driftSeconds: Math.round(driftMs / 1000),
-                          serverDate: serverDateHeader,
-                          message: bodyText,
-                        },
-                      })
-                    );
-                  }
-
-                  // Transparent retry: wait 1200ms for PostgREST server clock to catch up with JWT iat
-                  await new Promise((res) => setTimeout(res, 1200));
-
-                  // Retry the request with the latest session token if available
-                  let retryOptions = options;
-                  try {
-                    const sessionData = await supabase?.auth?.getSession();
-                    const currentToken = sessionData?.data?.session?.access_token;
-                    if (currentToken && options?.headers) {
-                      const newHeaders = new Headers(options.headers);
-                      newHeaders.set('Authorization', `Bearer ${currentToken}`);
-                      retryOptions = { ...options, headers: newHeaders };
-                    }
-                  } catch {
-                    // Use original options
-                  }
-
-                  response = await fetch(url, retryOptions);
-
-                  // If still 401 with future/PGRST303, try refreshing the token once
-                  if (response.status === 401) {
-                    const retryClone = response.clone();
-                    const retryBody = await retryClone.text();
-                    if (retryBody.includes('future') || retryBody.includes('PGRST303')) {
-                      try {
-                        const refRes = supabase ? await supabase.auth.refreshSession() : null;
-                        const refData = refRes?.data;
-                        if (refData?.session?.access_token && options?.headers) {
-                          const newHeaders = new Headers(options.headers);
-                          newHeaders.set('Authorization', `Bearer ${refData.session.access_token}`);
-                          response = await fetch(url, { ...options, headers: newHeaders });
-                        }
-                      } catch {
-                        // Return current response
-                      }
-                    }
-                  }
-                }
-              } catch {
-                // If inspection fails, return original response
-              }
+          fetch: (url, options = {}) => {
+            if (!String(url).includes('/rest/v1/') || !AbortSignal.timeout || !AbortSignal.any) {
+              return fetch(url, options);
             }
-            return response;
+            const timeout = AbortSignal.timeout(15000);
+            const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+            return fetch(url, { ...options, signal });
           },
         },
       })
